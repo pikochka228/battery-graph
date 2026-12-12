@@ -8,7 +8,6 @@ was used each hour.
 ### Arch Linux
 
 ```sh
-sudo pacman -S --needed base-devel git
 git clone https://github.com/pikochka228/battery-graph
 cd battery-graph/aur && makepkg -si
 ```
