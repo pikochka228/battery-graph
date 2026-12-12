@@ -1,6 +1,6 @@
 pkgbase = battery-graph
 	pkgdesc = Graph laptop battery charge and hourly usage from UPower history (GTK4)
-	pkgver = 1.1.0
+	pkgver = 1.2.0
 	pkgrel = 1
 	url = https://github.com/pikochka228/battery-graph
 	arch = any
@@ -11,7 +11,7 @@ pkgbase = battery-graph
 	depends = gtk4
 	depends = libadwaita
 	depends = upower
-	source = battery-graph-1.1.0.tar.gz::https://github.com/pikochka228/battery-graph/archive/refs/tags/v1.1.0.tar.gz
-	sha256sums = d43508c4d5726099f4289f96c7651c59321503547ed8f8d812bc7254d41073f0
+	source = battery-graph-1.2.0.tar.gz::https://github.com/pikochka228/battery-graph/archive/refs/tags/v1.2.0.tar.gz
+	sha256sums = af322ff904b73e41ca53ac6768a365c56b352f079913bdd6674240f346ab39b5
 
 pkgname = battery-graph

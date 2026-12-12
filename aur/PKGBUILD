@@ -1,6 +1,6 @@
 # Maintainer: pikochka228 <231078383+pikochka228@users.noreply.github.com>
 pkgname=battery-graph
-pkgver=1.1.0
+pkgver=1.2.0
 pkgrel=1
 pkgdesc="Graph laptop battery charge and hourly usage from UPower history (GTK4)"
 arch=('any')
@@ -8,7 +8,7 @@ url="https://github.com/pikochka228/battery-graph"
 license=('MIT')
 depends=('python' 'python-gobject' 'python-cairo' 'gtk4' 'libadwaita' 'upower')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('d43508c4d5726099f4289f96c7651c59321503547ed8f8d812bc7254d41073f0')
+sha256sums=('af322ff904b73e41ca53ac6768a365c56b352f079913bdd6674240f346ab39b5')
 
 package() {
   cd "$pkgname-$pkgver"
