@@ -5,26 +5,44 @@ was used each hour.
 
 ## Install
 
+### Arch Linux
+
+```sh
+sudo pacman -S --needed base-devel git
+git clone https://github.com/pikochka228/battery-graph
+cd battery-graph/aur && makepkg -si
+```
+
+Remove with `sudo pacman -R battery-graph`.
+
+### Gentoo
+
 ```sh
 curl -LO https://raw.githubusercontent.com/pikochka228/battery-graph/main/battery_graph.py
 python3 battery_graph.py --install
 ```
 
-If something is missing, the installer offers to install it (Arch, Debian/Ubuntu,
-Fedora, openSUSE, Gentoo). Then open **Battery Graph** from your app launcher.
+The installer runs `emerge` (with `sudo` or `doas`) for GTK 4, libadwaita and UPower.
+If GTK 4 isn't installed yet, building it takes a while. Default USE flags are enough.
 
-**Arch, as a package:**
+Remove with `battery-graph --uninstall`.
 
-```sh
-git clone https://github.com/pikochka228/battery-graph
-cd battery-graph/aur && makepkg -si
-```
+### Other distros
 
-## Uninstall
+Debian, Ubuntu, Mint, Fedora, openSUSE and others:
 
 ```sh
-battery-graph --uninstall
+curl -LO https://raw.githubusercontent.com/pikochka228/battery-graph/main/battery_graph.py
+python3 battery_graph.py --install
 ```
+
+If something is missing, the installer shows the install command and asks first.
+
+Remove with `battery-graph --uninstall`.
+
+---
+
+After installing, open **Battery Graph** from your app launcher.
 
 ## License
 
