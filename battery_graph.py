@@ -693,6 +693,186 @@ def fg_of(widget, alpha):
     return (c.red, c.green, c.blue, alpha)
 
 
+# ---------------------------------------------------------------- per-app CPU use
+
+# A process whose parent is one of these is treated as an app of its own.
+SESSION_ROOTS = {"systemd", "init", "niri", "sway", "Hyprland", "river", "labwc", "wayfire", "gnome-shell",
+                 "kwin_wayland", "kwin_x11", "plasmashell", "ksmserver", "startplasma-wayland",
+                 "gnome-session-binary", "xfce4-session", "ly", "ly-dm", "login", "sshd", "gdm-wayland-session",
+                 "sddm-helper", "lightdm", "kded6", "dbus-daemon", "dbus-broker"}
+SHELLS = {"bash", "zsh", "fish", "sh", "dash", "ksh", "tcsh", "nu", "xonsh"}
+CPU_WINDOW = 300     # seconds of history the per-app list covers
+CPU_SAMPLE = 5       # seconds between samples
+
+
+class ProcessSampler:
+    """Samples /proc and reports CPU time per app over a rolling window."""
+
+    def __init__(self):
+        self.tick = os.sysconf("SC_CLK_TCK")
+        self.samples = []  # [(time, {pid: (ppid, comm, ticks, start)})]
+
+    @staticmethod
+    def _read():
+        procs = {}
+        for name in os.listdir("/proc"):
+            if not name.isdigit():
+                continue
+            try:
+                with open(f"/proc/{name}/stat") as f:
+                    raw = f.read()
+            except OSError:
+                continue
+            comm = raw[raw.index("(") + 1:raw.rindex(")")]
+            fields = raw[raw.rindex(")") + 2:].split()
+            procs[int(name)] = (int(fields[1]), comm, int(fields[11]) + int(fields[12]), int(fields[19]))
+        return procs
+
+    def sample(self):
+        now = time.monotonic()
+        self.samples.append((now, self._read()))
+        while len(self.samples) > 2 and now - self.samples[1][0] >= CPU_WINDOW:
+            self.samples.pop(0)
+
+    def _app_of(self, pid, procs, cache):
+        if pid in cache:
+            return cache[pid]
+        p = pid
+        if procs[p][0] == 2 or p == 2:
+            cache[pid] = 0  # kernel threads
+            return 0
+        while True:
+            parent = procs[p][0]
+            if parent <= 1 or parent not in procs:
+                break
+            pcomm = procs[parent][1]
+            if pcomm in SESSION_ROOTS or pcomm in SHELLS:
+                break
+            p = parent
+        cache[pid] = p
+        return p
+
+    @staticmethod
+    def _name(pid, comm):
+        if pid == 0:
+            return "Linux kernel"
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                argv = [a.decode(errors="replace") for a in f.read().split(b"\0") if a]
+        except OSError:
+            argv = []
+        name = os.path.basename(argv[0]) if argv else comm
+        if name.startswith("python") and len(argv) > 1 and not argv[1].startswith("-"):
+            name = os.path.basename(argv[1])
+        for suffix in ("-bin", ".bin", ".py", ".sh"):
+            if name.endswith(suffix):
+                name = name[:-len(suffix)]
+        if name == "battery_graph":
+            name = "battery-graph"
+        return (name[:1].upper() + name[1:]) if name.islower() else name
+
+    def usage(self):
+        """[(app name, % of one CPU core, process count)] over the covered window, busiest first."""
+        if len(self.samples) < 2:
+            return [], 0
+        (t0, old), (t1, new) = self.samples[0], self.samples[-1]
+        span = t1 - t0
+        cache, apps = {}, {}
+        for pid, (_ppid, _comm, ticks, start) in new.items():
+            before = old.get(pid)
+            used = ticks - before[2] if before and before[3] == start else ticks
+            if used <= 0:
+                continue
+            app = self._app_of(pid, new, cache)
+            entry = apps.setdefault(app, [0, set()])
+            entry[0] += used
+            entry[1].add(pid)
+        rows = [(self._name(app, new[app][1] if app in new else ""), ticks / self.tick / span * 100, len(pids))
+                for app, (ticks, pids) in apps.items()]
+        merged = {}
+        for name, pct, count in rows:
+            m = merged.setdefault(name, [0.0, 0])
+            m[0] += pct
+            m[1] += count
+        out = sorted(((n, p, c) for n, (p, c) in merged.items()), key=lambda r: -r[1])
+        return out, span
+
+
+class UsageBar(Gtk.DrawingArea):
+    def __init__(self):
+        super().__init__(hexpand=True, valign=Gtk.Align.CENTER)
+        self.fraction = 0.0
+        self.set_content_height(8)
+        self.set_draw_func(self._draw)
+        Adw.StyleManager.get_default().connect("notify::dark", lambda *_: self.queue_draw())
+
+    def set_fraction(self, f):
+        self.fraction = max(0.0, min(1.0, f))
+        self.queue_draw()
+
+    def _draw(self, _a, cr, w, h):
+        cr.set_source_rgba(*fg_of(self, 0.08))
+        Chart.rounded(cr, 0, 0, w, h, h / 2)
+        cr.fill()
+        if self.fraction > 0:
+            cr.set_source_rgba(*accent("drain"))
+            Chart.rounded(cr, 0, 0, max(h, w * self.fraction), h, h / 2)
+            cr.fill()
+
+
+class AppUsage(Gtk.Box):
+    ROWS = 8
+
+    def __init__(self):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=4, css_classes=["card", "chart-card"])
+        self.append(Gtk.Label(label="What's using the most", xalign=0, css_classes=["heading"]))
+        self.caption = Gtk.Label(xalign=0, wrap=True, css_classes=["caption", "dim-label"])
+        self.append(self.caption)
+        grid = Gtk.Grid(column_spacing=12, row_spacing=8, margin_top=8, margin_bottom=6)
+        self.rows = []
+        for i in range(self.ROWS):
+            name = Gtk.Label(xalign=0, width_chars=18, max_width_chars=24, ellipsize=Pango.EllipsizeMode.END)
+            bar = UsageBar()
+            value = Gtk.Label(xalign=1, width_chars=10, css_classes=["numeric"])
+            for col, w in enumerate((name, bar, value)):
+                grid.attach(w, col, i, 1, 1)
+            self.rows.append((name, bar, value))
+        self.append(grid)
+        self.sampler = ProcessSampler()
+        self.sampler.sample()
+        GLib.timeout_add_seconds(2, self._first)  # quick first reading, then every CPU_SAMPLE seconds
+
+    def _first(self):
+        self._tick()
+        GLib.timeout_add_seconds(CPU_SAMPLE, self._tick)
+        return GLib.SOURCE_REMOVE
+
+    def _tick(self):
+        self.sampler.sample()
+        apps, span = self.sampler.usage()
+        minutes = span / 60
+        window = f"{minutes:.0f} min" if minutes >= 1.5 else f"{span:.0f} s"
+        self.caption.set_label(
+            f"CPU use by app over the last {window} (100% = one core). Busy apps drain the battery fastest. "
+            "The screen, Wi-Fi and graphics also use power but aren't counted here.")
+        top = apps[:self.ROWS - 1]
+        rest = apps[self.ROWS - 1:]
+        if rest:
+            top.append(("Everything else", sum(r[1] for r in rest), sum(r[2] for r in rest)))
+        biggest = max((r[1] for r in top), default=1) or 1
+        for i, (name, bar, value) in enumerate(self.rows):
+            visible = i < len(top)
+            for w in (name, bar, value):
+                w.set_visible(visible)
+            if visible:
+                app, pct, count = top[i]
+                name.set_label(app)
+                name.set_tooltip_text(f"{app} · {count} process{'es' if count != 1 else ''}")
+                bar.set_fraction(pct / biggest)
+                value.set_label(f"{pct:.1f}%")
+        return GLib.SOURCE_CONTINUE
+
+
 # ---------------------------------------------------------------- window
 
 class Window(Adw.ApplicationWindow):
@@ -774,6 +954,8 @@ class Window(Adw.ApplicationWindow):
             legend([(fill_swatch(lambda w: accent("drain")), "Used on battery"),
                     (fill_swatch(lambda w: accent("charge")), "Gained charging")]),
             self.usage))
+
+        body.append(AppUsage())
 
         self.updated = Gtk.Label(xalign=0, css_classes=["caption", "dim-label"])
         body.append(self.updated)
