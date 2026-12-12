@@ -2,17 +2,23 @@
 """Battery Graph: charge level and hourly usage from UPower history.
 
 Set up on any Linux laptop:   python3 battery_graph.py --install
+Update:                       battery-graph --update   (or the app menu)
 Remove:                       battery-graph --uninstall
 """
 import bisect
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
+import urllib.request
 
+VERSION = "1.2.0"
 APP_ID = "io.github.pikochka228.BatteryGraph"
+SOURCE_URL = "https://raw.githubusercontent.com/pikochka228/battery-graph/main/battery_graph.py"
 
 # ---------------------------------------------------------------- installer
 # Kept above the GTK imports so it works before the libraries are installed.
@@ -98,10 +104,17 @@ def install():
 
     for path in INSTALLED.values():
         os.makedirs(os.path.dirname(path), exist_ok=True)
-    me = os.path.realpath(__file__)
-    if me != os.path.realpath(INSTALLED["exe"]):
-        shutil.copyfile(me, INSTALLED["exe"])
-    os.chmod(INSTALLED["exe"], 0o755)
+    me, exe = os.path.realpath(__file__), INSTALLED["exe"]
+    from_git = os.path.isdir(os.path.join(os.path.dirname(me), ".git"))
+    if os.path.lexists(exe) and (os.path.islink(exe) or from_git) and os.path.realpath(exe) != me:
+        os.remove(exe)  # never write through an old link into someone's checkout
+    if from_git:
+        # installed from a git checkout: link to it, so edits and `git pull` take effect directly
+        if not os.path.lexists(exe):
+            os.symlink(me, exe)
+    elif os.path.realpath(exe) != me:
+        shutil.copyfile(me, exe)
+    os.chmod(me if from_git else exe, 0o755)
     with open(INSTALLED["icon"], "w") as f:
         f.write(ICON_SVG)
     with open(INSTALLED["desktop"], "w") as f:
@@ -139,6 +152,50 @@ def package_files(destdir):
     return 0
 
 
+def version_tuple(v):
+    return tuple(int(x) for x in v.split("."))
+
+
+def update():
+    """Fetch the newest version. Returns (updated, message)."""
+    me = os.path.realpath(__file__)
+    if me.startswith("/usr/"):
+        return False, ("This copy was installed as a system package. Update it the same way you installed it "
+                       "(on Arch: git pull, then makepkg -si in the aur folder).")
+    repo = os.path.dirname(me)
+    if os.path.isdir(os.path.join(repo, ".git")):
+        # running straight from a git checkout: pull instead of overwriting it
+        head = ["git", "-C", repo, "rev-parse", "HEAD"]
+        before = subprocess.run(head, capture_output=True, text=True).stdout
+        pulled = subprocess.run(["git", "-C", repo, "pull", "--ff-only"], capture_output=True, text=True)
+        if pulled.returncode != 0:
+            return False, "git pull failed: " + (pulled.stderr.strip() or pulled.stdout.strip())
+        if subprocess.run(head, capture_output=True, text=True).stdout == before:
+            return False, f"You have the latest version ({VERSION})."
+        return True, "Updated from GitHub."
+    try:
+        with urllib.request.urlopen(SOURCE_URL, timeout=15) as response:
+            data = response.read()
+    except OSError as e:
+        return False, f"Could not reach GitHub: {getattr(e, 'reason', e)}"
+    found = re.search(rb'^VERSION = "([0-9.]+)"', data, re.M)
+    if not found:
+        return False, "The downloaded file doesn't look like Battery Graph, so nothing was changed."
+    latest = found.group(1).decode()
+    if version_tuple(latest) <= version_tuple(VERSION):
+        return False, f"You have the latest version ({VERSION})."
+    tmp = me + ".new"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.chmod(tmp, 0o755)
+    os.replace(tmp, me)
+    return True, f"Updated {VERSION} → {latest}."
+
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--update"]:
+    updated, message = update()
+    print(message + (" Reopen Battery Graph to use it." if updated else ""))
+    sys.exit(0)
 if __name__ == "__main__" and sys.argv[1:2] == ["--install"]:
     sys.exit(install())
 if __name__ == "__main__" and sys.argv[1:2] == ["--uninstall"]:
@@ -900,10 +957,17 @@ class Window(Adw.ApplicationWindow):
         refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Refresh")
         refresh.connect("clicked", lambda *_: self.refresh())
         header.pack_end(refresh)
+        menu = Gio.Menu()
+        menu.append("Check for updates", "win.update")
+        header.pack_start(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menu"))
+        action = Gio.SimpleAction.new("update", None)
+        action.connect("activate", lambda *_: self.check_for_updates(action))
+        self.add_action(action)
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         root.append(header)
-        self.set_content(root)
+        self.toasts = Adw.ToastOverlay(child=root)
+        self.set_content(self.toasts)
 
         if not self.battery or not self.battery.path:
             root.append(Adw.StatusPage(
@@ -996,8 +1060,34 @@ class Window(Adw.ApplicationWindow):
         self.usage_title.set_label("Used and gained per day" if bucket >= 86400 else "Used and gained per hour")
         self.show_now(props)
         self.show_stats(props, model)
-        self.updated.set_label(f"UPower · {props.get('Model') or 'battery'} · updated {fmt_clock(now)}, "
-                               f"refreshes every {REFRESH_SECONDS} s")
+        self.updated.set_label(f"Battery Graph {VERSION} · UPower · {props.get('Model') or 'battery'} · "
+                               f"updated {fmt_clock(now)}, refreshes every {REFRESH_SECONDS} s")
+
+    def check_for_updates(self, action):
+        action.set_enabled(False)
+        self.toasts.add_toast(Adw.Toast(title="Checking for updates…", timeout=2))
+
+        def work():
+            try:
+                result = update()
+            except Exception as e:  # keep the window alive whatever happens
+                result = (False, f"Update failed: {e}")
+            GLib.idle_add(done, *result)
+
+        def done(updated, message):
+            action.set_enabled(True)
+            toast = Adw.Toast(title=message, timeout=0 if updated else 4)
+            if updated:
+                toast.set_button_label("Restart")
+                toast.connect("button-clicked", lambda *_: self.restart())
+            self.toasts.add_toast(toast)
+            return GLib.SOURCE_REMOVE
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def restart(self):
+        exe = os.path.realpath(__file__)
+        os.execv(sys.executable, [sys.executable, exe])
 
     def show_now(self, props):
         pct = props.get("Percentage", 0.0)

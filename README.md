@@ -31,7 +31,7 @@ python3 battery_graph.py --install
 The installer runs `emerge` (with `sudo` or `doas`) for GTK 4, libadwaita and UPower.
 If GTK 4 isn't installed yet, building it takes a while. Default USE flags are enough.
 
-To update, run the same two commands again.
+To update, open the app menu → **Check for updates**, or run `battery-graph --update`.
 
 Remove with `battery-graph --uninstall`.
 
@@ -46,7 +46,7 @@ python3 battery_graph.py --install
 
 If something is missing, the installer shows the install command and asks first.
 
-To update, run the same two commands again.
+To update, open the app menu → **Check for updates**, or run `battery-graph --update`.
 
 Remove with `battery-graph --uninstall`.
 
