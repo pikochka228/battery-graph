@@ -866,8 +866,8 @@ class App(Adw.Application):
         css = Gtk.CssProvider()
         if hasattr(css, "load_from_string"):  # GTK 4.12+
             css.load_from_string(CSS)
-        else:
-            css.load_from_data(CSS, -1)
+        else:  # older GTK 4 takes bytes only
+            css.load_from_data(CSS.encode())
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css,
                                                   Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
