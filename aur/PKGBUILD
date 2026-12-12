@@ -1,0 +1,19 @@
+# Maintainer: pikochka228 <231078383+pikochka228@users.noreply.github.com>
+pkgname=battery-graph
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Graph laptop battery charge and hourly usage from UPower history (GTK4)"
+arch=('any')
+url="https://github.com/pikochka228/battery-graph"
+license=('MIT')
+depends=('python' 'python-gobject' 'python-cairo' 'gtk4' 'libadwaita' 'upower')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 battery_graph.py "$pkgdir/usr/bin/battery-graph"
+  python battery_graph.py --package-files "$pkgdir"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+}
