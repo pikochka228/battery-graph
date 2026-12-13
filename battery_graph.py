@@ -16,7 +16,7 @@ import threading
 import time
 import urllib.request
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 APP_ID = "io.github.pikochka228.BatteryGraph"
 SOURCE_URL = "https://raw.githubusercontent.com/pikochka228/battery-graph/main/battery_graph.py"
 
@@ -75,6 +75,30 @@ def libraries_ok():
             and shutil.which("upower") is not None)
 
 
+def as_root(command):
+    """Prefix a command with sudo or doas; None if neither exists and we aren't root."""
+    if os.geteuid() == 0:
+        return command
+    root = next((tool for tool in ("sudo", "doas") if shutil.which(tool)), None)
+    return [root] + command if root else None
+
+
+def offer_upower_at_boot():
+    """UPower only records history while it runs. Some systems start it on demand only, which leaves
+    gaps from boot until an app asks for battery info. Offer to start it at boot (systemd only)."""
+    if not shutil.which("systemctl"):
+        return
+    state = subprocess.run(["systemctl", "is-enabled", "upower"], capture_output=True, text=True).stdout.strip()
+    if state != "disabled":
+        return
+    command = as_root(["systemctl", "enable", "--now", "upower"])
+    print("\nUPower doesn't start at boot on this system, so battery history is only recorded after\n"
+          "some app asks for it. That leaves gaps in the graphs. This command fixes it:\n  "
+          + " ".join(command or ["systemctl", "enable", "--now", "upower"]))
+    if command and input("Run it now? [Y/n] ").strip().lower() in ("", "y", "yes"):
+        subprocess.run(command)
+
+
 def install():
     if not libraries_ok():
         manager = next((m for m in PACKAGES if shutil.which(m)), None)
@@ -82,14 +106,11 @@ def install():
             print("Battery Graph needs GTK 4, libadwaita, PyGObject (with cairo) and UPower.\n"
                   "Install them with your package manager, then run this again.")
             return 1
-        command = PACKAGES[manager]
-        if os.geteuid() != 0:
-            root = next((tool for tool in ("sudo", "doas") if shutil.which(tool)), None)
-            if root is None:
-                print("Battery Graph needs a few system libraries. As root, run:\n  " + " ".join(command)
-                      + "\nthen run this again as your normal user.")
-                return 1
-            command = [root] + command
+        command = as_root(PACKAGES[manager])
+        if command is None:
+            print("Battery Graph needs a few system libraries. As root, run:\n  " + " ".join(PACKAGES[manager])
+                  + "\nthen run this again as your normal user.")
+            return 1
         before, after = PACKAGE_NOTES.get(manager, ("", ""))
         print("Battery Graph needs a few system libraries. This command installs them:\n  " + " ".join(command))
         if before:
@@ -124,6 +145,7 @@ def install():
         if shutil.which(cmd[0]):
             subprocess.run(cmd, capture_output=True)
 
+    offer_upower_at_boot()
     print('Installed. Open "Battery Graph" from your app launcher.')
     if os.path.dirname(INSTALLED["exe"]) not in os.environ.get("PATH", "").split(":"):
         print(f"(To start it from a terminal, run {INSTALLED['exe']}.)")

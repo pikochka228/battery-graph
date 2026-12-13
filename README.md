@@ -44,6 +44,15 @@ Remove with `battery-graph --uninstall`.
 After installing, open **Battery Graph** from your app launcher.
 To update, use **Check for updates** in the app menu.
 
+**Gaps in the graph?** UPower records battery history only while it's running, and on some
+systems it starts only when an app asks for it. Make it start at boot:
+
+```sh
+sudo systemctl enable --now upower
+```
+
+The installer checks this and offers to do it for you.
+
 ## License
 
 [MIT](LICENSE)
